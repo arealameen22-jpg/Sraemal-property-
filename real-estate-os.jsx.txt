@@ -1,0 +1,809 @@
+import { useState, useRef, useEffect, useCallback } from "react";
+
+// ─── DESIGN TOKENS ────────────────────────────────────────────────────────────
+const T = {
+  bg: "#0b0c0e",
+  surface: "#111318",
+  panel: "#161921",
+  border: "#1e2330",
+  borderHover: "#2d3548",
+  amber: "#e8a838",
+  amberDim: "#c4891e",
+  amberGlow: "rgba(232,168,56,0.12)",
+  steel: "#4a7fd4",
+  steelDim: "#2f5ea8",
+  green: "#3cba8a",
+  red: "#e05252",
+  text: "#f0ece4",
+  textMuted: "#7a8099",
+  textDim: "#3e4560",
+  mono: "'IBM Plex Mono', monospace",
+  serif: "'Playfair Display', serif",
+  sans: "'DM Sans', sans-serif",
+};
+
+// ─── GOOGLE FONTS INJECTION ───────────────────────────────────────────────────
+const FontLoader = () => {
+  useEffect(() => {
+    const link = document.createElement("link");
+    link.href =
+      "https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700;900&family=IBM+Plex+Mono:wght@300;400;500&family=DM+Sans:wght@300;400;500;600&display=swap";
+    link.rel = "stylesheet";
+    document.head.appendChild(link);
+  }, []);
+  return null;
+};
+
+// ─── GLOBAL STYLES ────────────────────────────────────────────────────────────
+const GlobalStyles = () => (
+  <style>{`
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: ${T.surface}; }
+    ::-webkit-scrollbar-thumb { background: ${T.border}; border-radius: 2px; }
+    ::-webkit-scrollbar-thumb:hover { background: ${T.borderHover}; }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+    @keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+    @keyframes scanline { 0% { transform: translateY(-100%); } 100% { transform: translateY(100vh); } }
+    @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: 0; } }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    @keyframes slideIn { from { transform: translateX(-8px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+    .fade-up { animation: fadeUp 0.4s ease forwards; }
+    .typing-cursor::after { content: '▋'; animation: blink 1s step-end infinite; color: ${T.amber}; }
+  `}</style>
+);
+
+// ─── UTILITY COMPONENTS ───────────────────────────────────────────────────────
+const Spinner = ({ size = 16 }) => (
+  <span style={{
+    display: "inline-block", width: size, height: size,
+    border: `2px solid ${T.border}`, borderTopColor: T.amber,
+    borderRadius: "50%", animation: "spin 0.7s linear infinite",
+    flexShrink: 0,
+  }} />
+);
+
+const Badge = ({ children, color = T.amber, bg }) => (
+  <span style={{
+    fontSize: 10, fontFamily: T.mono, fontWeight: 500,
+    color, background: bg || `rgba(${hexToRgb(color)}, 0.12)`,
+    border: `1px solid rgba(${hexToRgb(color)}, 0.25)`,
+    padding: "2px 7px", borderRadius: 3, letterSpacing: "0.06em",
+    textTransform: "uppercase", whiteSpace: "nowrap",
+  }}>{children}</span>
+);
+
+const hexToRgb = (hex) => {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `${r},${g},${b}`;
+};
+
+const Divider = ({ my = 16 }) => (
+  <div style={{ height: 1, background: T.border, margin: `${my}px 0` }} />
+);
+
+const StatCard = ({ label, value, sub, color = T.amber, trend }) => (
+  <div style={{
+    background: T.panel, border: `1px solid ${T.border}`,
+    borderRadius: 8, padding: "16px 20px",
+    transition: "border-color 0.2s",
+  }}
+    onMouseEnter={e => e.currentTarget.style.borderColor = T.borderHover}
+    onMouseLeave={e => e.currentTarget.style.borderColor = T.border}
+  >
+    <div style={{ fontSize: 10, fontFamily: T.mono, color: T.textMuted, textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 8 }}>{label}</div>
+    <div style={{ fontSize: 28, fontFamily: T.serif, fontWeight: 700, color, lineHeight: 1 }}>{value}</div>
+    {(sub || trend) && (
+      <div style={{ marginTop: 6, fontSize: 11, fontFamily: T.mono, color: T.textMuted, display: "flex", alignItems: "center", gap: 6 }}>
+        {trend && <span style={{ color: trend > 0 ? T.green : T.red }}>{trend > 0 ? "↑" : "↓"} {Math.abs(trend)}%</span>}
+        {sub}
+      </div>
+    )}
+  </div>
+);
+
+// ─── MINI BAR CHART ───────────────────────────────────────────────────────────
+const MiniBar = ({ data, height = 48, color = T.amber }) => {
+  const max = Math.max(...data.map(d => d.v));
+  return (
+    <div style={{ display: "flex", alignItems: "flex-end", gap: 3, height }}>
+      {data.map((d, i) => (
+        <div key={i} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
+          <div style={{
+            width: "100%", background: color, opacity: 0.7 + (d.v / max) * 0.3,
+            height: `${(d.v / max) * (height - 16)}px`,
+            borderRadius: "2px 2px 0 0",
+            transition: "height 0.5s ease",
+          }} />
+          <div style={{ fontSize: 9, fontFamily: T.mono, color: T.textMuted }}>{d.l}</div>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+// ─── SCORE RING ───────────────────────────────────────────────────────────────
+const ScoreRing = ({ score, size = 60, stroke = 5 }) => {
+  const r = (size - stroke) / 2;
+  const circ = 2 * Math.PI * r;
+  const offset = circ - (score / 100) * circ;
+  const color = score >= 70 ? T.green : score >= 45 ? T.amber : T.red;
+  return (
+    <svg width={size} height={size} style={{ transform: "rotate(-90deg)" }}>
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={T.border} strokeWidth={stroke} />
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color}
+        strokeWidth={stroke} strokeDasharray={circ} strokeDashoffset={offset}
+        strokeLinecap="round" style={{ transition: "stroke-dashoffset 0.8s ease" }} />
+      <text x={size / 2} y={size / 2 + 5} textAnchor="middle"
+        style={{ fill: color, fontSize: 14, fontFamily: T.mono, fontWeight: 600, transform: `rotate(90deg)`, transformOrigin: `${size / 2}px ${size / 2}px` }}>
+        {score}
+      </text>
+    </svg>
+  );
+};
+
+// ─── SECTION: ARIA AI ASSISTANT ───────────────────────────────────────────────
+const ARIA_SYSTEM = `You are ARIA — Advanced Real Estate Intelligence Analyst. You are built into a premium real estate sales and market intelligence platform called EstateOS.
+
+Your role is to help real estate professionals, investors, and buyers make smarter decisions. You think like a seasoned real estate strategist with deep knowledge of:
+- Market valuation, comps, cap rates, NOI, ROI, cash-on-cash returns
+- Buyer/seller psychology and negotiation tactics
+- Lead qualification and conversion strategies
+- Market trends, zoning laws, and investment risk
+- Competitive positioning and pricing strategy
+- First-time buyer guidance, mortgage basics, and financing
+- Property types: residential, commercial, multifamily, land
+- Short-term rentals (Airbnb), fix-and-flip, BRRRR strategy
+
+Always be direct, precise, and actionable. Use data-driven reasoning. When unsure of specific local figures, provide frameworks and ranges. Format responses clearly with structure when helpful. Keep answers concise but complete.`;
+
+const ARIAPanel = () => {
+  const [messages, setMessages] = useState([
+    {
+      role: "assistant",
+      content: "ARIA online. Ask me anything — market valuation, deal analysis, lead strategy, investment math, negotiation tactics. I'm built to think like your most experienced senior partner.",
+      ts: "System boot",
+    },
+  ]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [streamText, setStreamText] = useState("");
+  const scrollRef = useRef(null);
+  const textareaRef = useRef(null);
+
+  const SUGGESTED = [
+    "What's a good cap rate for a rental property right now?",
+    "How do I beat a competing offer on a hot listing?",
+    "Explain the BRRRR strategy step by step",
+    "How do I qualify a serious buyer quickly?",
+    "What red flags should I look for in a flip deal?",
+  ];
+
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  }, [messages, streamText]);
+
+  const send = useCallback(async (text) => {
+    const q = (text || input).trim();
+    if (!q || loading) return;
+    setInput("");
+
+    const newMessages = [...messages, { role: "user", content: q, ts: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }];
+    setMessages(newMessages);
+    setLoading(true);
+    setStreamText("");
+
+    try {
+      const apiMessages = newMessages.map(m => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content }));
+
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "claude-sonnet-4-20250514",
+          max_tokens: 1000,
+          system: ARIA_SYSTEM,
+          messages: apiMessages,
+          stream: true,
+        }),
+      });
+
+      if (!res.ok) throw new Error(`API error ${res.status}`);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let full = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = decoder.decode(value);
+        const lines = chunk.split("\n");
+        for (const line of lines) {
+          if (line.startsWith("data: ")) {
+            const data = line.slice(6);
+            if (data === "[DONE]") continue;
+            try {
+              const parsed = JSON.parse(data);
+              if (parsed.type === "content_block_delta" && parsed.delta?.text) {
+                full += parsed.delta.text;
+                setStreamText(full);
+              }
+            } catch {}
+          }
+        }
+      }
+
+      setMessages(prev => [...prev, {
+        role: "assistant", content: full,
+        ts: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      }]);
+      setStreamText("");
+    } catch (err) {
+      setMessages(prev => [...prev, {
+        role: "assistant",
+        content: `ARIA encountered a connection issue. Ensure API access is configured and try again.\n\n_Error: ${err.message}_`,
+        ts: "Error", error: true,
+      }]);
+      setStreamText("");
+    }
+    setLoading(false);
+  }, [input, messages, loading]);
+
+  const handleKey = (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", gap: 0 }}>
+      {/* Header */}
+      <div style={{ padding: "16px 20px", borderBottom: `1px solid ${T.border}`, display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{ width: 32, height: 32, borderRadius: 6, background: T.amberGlow, border: `1px solid ${T.amber}40`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <span style={{ fontSize: 14 }}>◈</span>
+          </div>
+          <div>
+            <div style={{ fontFamily: T.serif, fontSize: 15, fontWeight: 700, color: T.text }}>ARIA</div>
+            <div style={{ fontSize: 9, fontFamily: T.mono, color: T.green, letterSpacing: "0.1em" }}>● ONLINE · Real Estate Intelligence</div>
+          </div>
+        </div>
+        <Badge color={T.green}>GPT-4 Class</Badge>
+      </div>
+
+      {/* Messages */}
+      <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", padding: "16px 20px", display: "flex", flexDirection: "column", gap: 16, minHeight: 0 }}>
+        {messages.map((m, i) => (
+          <div key={i} style={{ animation: "fadeUp 0.3s ease", display: "flex", flexDirection: "column", gap: 4, alignItems: m.role === "user" ? "flex-end" : "flex-start" }}>
+            <div style={{ fontSize: 9, fontFamily: T.mono, color: T.textMuted, letterSpacing: "0.05em" }}>
+              {m.role === "user" ? "YOU" : "ARIA"} · {m.ts}
+            </div>
+            <div style={{
+              maxWidth: "88%", padding: "10px 14px", borderRadius: m.role === "user" ? "12px 4px 12px 12px" : "4px 12px 12px 12px",
+              background: m.role === "user" ? T.amberGlow : T.panel,
+              border: `1px solid ${m.role === "user" ? T.amber + "40" : m.error ? T.red + "30" : T.border}`,
+              fontFamily: T.sans, fontSize: 13, lineHeight: 1.65, color: m.error ? T.red : T.text,
+              whiteSpace: "pre-wrap", wordBreak: "break-word",
+            }}>
+              {m.content}
+            </div>
+          </div>
+        ))}
+
+        {/* Streaming */}
+        {loading && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, animation: "fadeIn 0.2s ease" }}>
+            <div style={{ fontSize: 9, fontFamily: T.mono, color: T.textMuted }}>ARIA · now</div>
+            <div style={{
+              maxWidth: "88%", padding: "10px 14px", borderRadius: "4px 12px 12px 12px",
+              background: T.panel, border: `1px solid ${T.border}`,
+              fontFamily: T.sans, fontSize: 13, lineHeight: 1.65, color: T.text,
+              whiteSpace: "pre-wrap", wordBreak: "break-word",
+            }}>
+              {streamText ? <span className={!streamText ? "" : "typing-cursor"}>{streamText}</span> : (
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <Spinner size={12} /> <span style={{ color: T.textMuted, fontSize: 12, fontFamily: T.mono }}>Analyzing...</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Suggestions */}
+        {messages.length === 1 && !loading && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+            {SUGGESTED.map((s, i) => (
+              <button key={i} onClick={() => send(s)} style={{
+                background: "transparent", border: `1px solid ${T.border}`,
+                color: T.textMuted, fontFamily: T.sans, fontSize: 11,
+                padding: "6px 10px", borderRadius: 6, cursor: "pointer",
+                transition: "all 0.2s", textAlign: "left",
+              }}
+                onMouseEnter={e => { e.currentTarget.style.borderColor = T.amber + "60"; e.currentTarget.style.color = T.text; }}
+                onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.color = T.textMuted; }}
+              >{s}</button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Input */}
+      <div style={{ padding: "12px 16px", borderTop: `1px solid ${T.border}`, flexShrink: 0 }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "flex-end", background: T.panel, border: `1px solid ${T.border}`, borderRadius: 10, padding: "8px 12px", transition: "border-color 0.2s" }}
+          onFocus={e => e.currentTarget.style.borderColor = T.amber + "50"}
+          onBlur={e => e.currentTarget.style.borderColor = T.border}
+        >
+          <textarea ref={textareaRef} value={input} onChange={e => setInput(e.target.value)} onKeyDown={handleKey}
+            placeholder="Ask anything about real estate…" disabled={loading}
+            style={{
+              flex: 1, background: "transparent", border: "none", outline: "none",
+              fontFamily: T.sans, fontSize: 13, color: T.text, resize: "none",
+              lineHeight: 1.5, maxHeight: 100, minHeight: 20,
+            }}
+            rows={1}
+            onInput={e => { e.target.style.height = "auto"; e.target.style.height = Math.min(e.target.scrollHeight, 100) + "px"; }}
+          />
+          <button onClick={() => send()} disabled={loading || !input.trim()} style={{
+            background: loading || !input.trim() ? T.border : T.amber,
+            color: loading || !input.trim() ? T.textDim : "#000",
+            border: "none", borderRadius: 6, width: 30, height: 30,
+            cursor: loading || !input.trim() ? "not-allowed" : "pointer",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            flexShrink: 0, transition: "all 0.2s", fontWeight: 700, fontSize: 14,
+          }}>
+            {loading ? <Spinner size={13} /> : "↑"}
+          </button>
+        </div>
+        <div style={{ marginTop: 5, fontSize: 9, fontFamily: T.mono, color: T.textDim, textAlign: "right" }}>
+          Shift+Enter for newline · Enter to send
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ─── SECTION: MARKET PULSE ────────────────────────────────────────────────────
+const MarketPulsePanel = () => {
+  const [activeZone, setActiveZone] = useState(null);
+
+  const zones = [
+    { id: "downtown", label: "Downtown Core", activity: 94, median: "$842K", dom: 11, trend: 8.2, heat: "HOT" },
+    { id: "eastside", label: "East Side", activity: 71, median: "$567K", dom: 18, trend: 3.1, heat: "WARM" },
+    { id: "suburbs", label: "North Suburbs", activity: 58, median: "$412K", dom: 27, trend: -1.4, heat: "COOL" },
+    { id: "waterfront", label: "Waterfront", activity: 88, median: "$1.24M", dom: 14, trend: 12.5, heat: "HOT" },
+    { id: "midtown", label: "Midtown", activity: 76, median: "$695K", dom: 20, trend: 5.6, heat: "WARM" },
+    { id: "westend", label: "West End", activity: 42, median: "$298K", dom: 38, trend: -3.2, heat: "COLD" },
+  ];
+
+  const heatColor = (h) => ({ HOT: T.red, WARM: T.amber, COOL: "#4a9eca", COLD: T.textMuted }[h]);
+  const heatBg = (h) => ({ HOT: "rgba(224,82,82,0.1)", WARM: "rgba(232,168,56,0.1)", COOL: "rgba(74,158,202,0.1)", COLD: "rgba(122,128,153,0.05)" }[h]);
+
+  const monthlyData = [
+    { l: "Oct", v: 142 }, { l: "Nov", v: 118 }, { l: "Dec", v: 96 },
+    { l: "Jan", v: 134 }, { l: "Feb", v: 167 }, { l: "Mar", v: 189 },
+  ];
+
+  const priceData = [
+    { l: "Q1", v: 580 }, { l: "Q2", v: 612 }, { l: "Q3", v: 649 },
+    { l: "Q4", v: 695 }, { l: "Q1", v: 721 }, { l: "Q2", v: 758 },
+  ];
+
+  return (
+    <div style={{ padding: 20, overflowY: "auto", height: "100%", display: "flex", flexDirection: "column", gap: 20 }}>
+      <div>
+        <div style={{ fontFamily: T.serif, fontSize: 18, fontWeight: 700, color: T.text, marginBottom: 4 }}>Market Intelligence</div>
+        <div style={{ fontFamily: T.mono, fontSize: 10, color: T.textMuted }}>Live competitive positioning · {new Date().toLocaleDateString("en-US", { month: "long", year: "numeric" })}</div>
+      </div>
+
+      {/* Stats row */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
+        <StatCard label="Market Temp" value="HOT" sub="Q2 Peak Season" color={T.red} trend={8.2} />
+        <StatCard label="Avg DOM" value="19d" sub="Days on market" color={T.amber} trend={-12.4} />
+        <StatCard label="List/Sale" value="102%" sub="Above asking avg" color={T.green} trend={2.1} />
+      </div>
+
+      {/* Charts row */}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        <div style={{ background: T.panel, border: `1px solid ${T.border}`, borderRadius: 8, padding: 14 }}>
+          <div style={{ fontSize: 10, fontFamily: T.mono, color: T.textMuted, marginBottom: 10, textTransform: "uppercase", letterSpacing: "0.08em" }}>Monthly Listings</div>
+          <MiniBar data={monthlyData} height={60} color={T.steel} />
+        </div>
+        <div style={{ background: T.panel, border: `1px solid ${T.border}`, borderRadius: 8, padding: 14 }}>
+          <div style={{ fontSize: 10, fontFamily: T.mono, color: T.textMuted, marginBottom: 10, textTransform: "uppercase", letterSpacing: "0.08em" }}>Median Price (K)</div>
+          <MiniBar data={priceData} height={60} color={T.amber} />
+        </div>
+      </div>
+
+      {/* Zone heat map */}
+      <div>
+        <div style={{ fontFamily: T.mono, fontSize: 10, color: T.textMuted, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10 }}>Zone Activity Heat Map</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {zones.map(z => (
+            <div key={z.id} onClick={() => setActiveZone(activeZone?.id === z.id ? null : z)}
+              style={{
+                background: activeZone?.id === z.id ? heatBg(z.heat) : T.panel,
+                border: `1px solid ${activeZone?.id === z.id ? heatColor(z.heat) + "40" : T.border}`,
+                borderRadius: 8, padding: "10px 14px", cursor: "pointer",
+                transition: "all 0.2s",
+              }}
+              onMouseEnter={e => { if (activeZone?.id !== z.id) e.currentTarget.style.borderColor = T.borderHover; }}
+              onMouseLeave={e => { if (activeZone?.id !== z.id) e.currentTarget.style.borderColor = T.border; }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flex: 1 }}>
+                  <div style={{ width: 32, flexShrink: 0 }}>
+                    <div style={{ height: 4, background: T.border, borderRadius: 2 }}>
+                      <div style={{ height: "100%", width: `${z.activity}%`, background: heatColor(z.heat), borderRadius: 2, transition: "width 0.5s ease" }} />
+                    </div>
+                  </div>
+                  <span style={{ fontFamily: T.sans, fontSize: 13, color: T.text, fontWeight: 500 }}>{z.label}</span>
+                </div>
+                <div style={{ display: "flex", align: "center", gap: 10, alignItems: "center" }}>
+                  <span style={{ fontFamily: T.mono, fontSize: 11, color: T.textMuted }}>{z.median}</span>
+                  <span style={{ fontFamily: T.mono, fontSize: 10, color: z.trend > 0 ? T.green : T.red }}>{z.trend > 0 ? "↑" : "↓"}{Math.abs(z.trend)}%</span>
+                  <Badge color={heatColor(z.heat)}>{z.heat}</Badge>
+                </div>
+              </div>
+
+              {activeZone?.id === z.id && (
+                <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${T.border}`, display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, animation: "fadeUp 0.2s ease" }}>
+                  <div><div style={{ fontSize: 9, fontFamily: T.mono, color: T.textMuted }}>ACTIVITY SCORE</div><div style={{ fontSize: 18, fontFamily: T.serif, color: heatColor(z.heat), fontWeight: 700 }}>{z.activity}</div></div>
+                  <div><div style={{ fontSize: 9, fontFamily: T.mono, color: T.textMuted }}>AVG DOM</div><div style={{ fontSize: 18, fontFamily: T.serif, color: T.text, fontWeight: 700 }}>{z.dom}d</div></div>
+                  <div><div style={{ fontSize: 9, fontFamily: T.mono, color: T.textMuted }}>YOY CHANGE</div><div style={{ fontSize: 18, fontFamily: T.serif, color: z.trend > 0 ? T.green : T.red, fontWeight: 700 }}>{z.trend > 0 ? "+" : ""}{z.trend}%</div></div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ─── SECTION: DEAL PIPELINE ───────────────────────────────────────────────────
+const stages = ["Prospect", "Qualified", "Touring", "Offer", "Under Contract", "Closed"];
+const stageColor = (s) => [T.textMuted, T.steel, T.amber, "#c084fc", T.green, T.green][stages.indexOf(s)] || T.textMuted;
+
+const LEADS = [
+  { id: 1, name: "Marcus & Jenna Obi", type: "Buyer", score: 87, stage: "Touring", budget: "$680K", interest: "3BR SFH Downtown", hot: true, days: 8 },
+  { id: 2, name: "Rachael Voss", type: "Investor", score: 72, stage: "Qualified", budget: "$1.2M", interest: "Multifamily 6–10 units", hot: false, days: 3 },
+  { id: 3, name: "Dev Properties LLC", type: "Buyer", score: 94, stage: "Offer", budget: "$2.4M", interest: "Commercial mixed-use", hot: true, days: 15 },
+  { id: 4, name: "Sam & Priya Chen", type: "Buyer", score: 61, stage: "Prospect", budget: "$420K", interest: "Condo/Townhouse", hot: false, days: 1 },
+  { id: 5, name: "Tomás Rivera", type: "Seller", score: 79, stage: "Under Contract", budget: "$895K", interest: "Listing: 4BR Colonial", hot: false, days: 22 },
+  { id: 6, name: "NorthEnd Capital", type: "Investor", score: 91, stage: "Closed", budget: "$3.8M", interest: "Strip mall acquisition", hot: false, days: 34 },
+];
+
+const DealPipelinePanel = () => {
+  const [selected, setSelected] = useState(null);
+  const [filter, setFilter] = useState("All");
+
+  const types = ["All", "Buyer", "Seller", "Investor"];
+  const filtered = filter === "All" ? LEADS : LEADS.filter(l => l.type === filter);
+
+  const stageCount = stages.map(s => ({ stage: s, count: LEADS.filter(l => l.stage === s).length }));
+  const totalValue = "$9.4M";
+
+  return (
+    <div style={{ padding: 20, overflowY: "auto", height: "100%", display: "flex", flexDirection: "column", gap: 20 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+        <div>
+          <div style={{ fontFamily: T.serif, fontSize: 18, fontWeight: 700, color: T.text, marginBottom: 4 }}>Deal Pipeline</div>
+          <div style={{ fontFamily: T.mono, fontSize: 10, color: T.textMuted }}>{LEADS.length} active leads · {totalValue} pipeline value</div>
+        </div>
+        <div style={{ display: "flex", gap: 4 }}>
+          {types.map(t => (
+            <button key={t} onClick={() => setFilter(t)} style={{
+              background: filter === t ? T.amberGlow : "transparent",
+              border: `1px solid ${filter === t ? T.amber + "50" : T.border}`,
+              color: filter === t ? T.amber : T.textMuted,
+              fontFamily: T.mono, fontSize: 10, padding: "4px 10px", borderRadius: 5,
+              cursor: "pointer", transition: "all 0.2s",
+            }}>{t}</button>
+          ))}
+        </div>
+      </div>
+
+      {/* Funnel bar */}
+      <div style={{ background: T.panel, border: `1px solid ${T.border}`, borderRadius: 8, padding: 14 }}>
+        <div style={{ fontSize: 10, fontFamily: T.mono, color: T.textMuted, marginBottom: 10 }}>STAGE FUNNEL</div>
+        <div style={{ display: "flex", gap: 3 }}>
+          {stageCount.map((s, i) => (
+            <div key={s.stage} style={{ flex: 1, display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ height: 6, background: stageColor(s.stage), borderRadius: 2, opacity: s.count > 0 ? 1 : 0.2 }} />
+              <div style={{ fontSize: 8, fontFamily: T.mono, color: T.textMuted, textAlign: "center" }}>{s.stage.substring(0, 4).toUpperCase()}</div>
+              <div style={{ fontSize: 11, fontFamily: T.mono, color: stageColor(s.stage), textAlign: "center", fontWeight: 600 }}>{s.count}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Lead cards */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {filtered.map((lead) => (
+          <div key={lead.id} onClick={() => setSelected(selected === lead.id ? null : lead.id)}
+            style={{
+              background: selected === lead.id ? T.panel : T.surface,
+              border: `1px solid ${selected === lead.id ? T.border : T.border}`,
+              borderLeft: `3px solid ${stageColor(lead.stage)}`,
+              borderRadius: 8, padding: "12px 14px", cursor: "pointer",
+              transition: "all 0.2s",
+            }}
+            onMouseEnter={e => e.currentTarget.style.background = T.panel}
+            onMouseLeave={e => { if (selected !== lead.id) e.currentTarget.style.background = T.surface; }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <ScoreRing score={lead.score} size={42} stroke={4} />
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2 }}>
+                    <span style={{ fontFamily: T.sans, fontSize: 13, fontWeight: 600, color: T.text }}>{lead.name}</span>
+                    {lead.hot && <span style={{ fontSize: 10 }}>🔥</span>}
+                  </div>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                    <Badge color={T.steel}>{lead.type}</Badge>
+                    <span style={{ fontFamily: T.mono, fontSize: 10, color: T.textMuted }}>{lead.budget}</span>
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 }}>
+                <Badge color={stageColor(lead.stage)}>{lead.stage}</Badge>
+                <span style={{ fontFamily: T.mono, fontSize: 9, color: T.textMuted }}>Day {lead.days}</span>
+              </div>
+            </div>
+
+            {selected === lead.id && (
+              <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${T.border}`, animation: "fadeUp 0.2s ease" }}>
+                <div style={{ fontFamily: T.mono, fontSize: 10, color: T.textMuted, marginBottom: 6 }}>INTEREST</div>
+                <div style={{ fontFamily: T.sans, fontSize: 12, color: T.text }}>{lead.interest}</div>
+                <div style={{ marginTop: 10, display: "flex", gap: 6 }}>
+                  {stages.map((s, i) => (
+                    <div key={s} style={{ flex: 1, height: 3, borderRadius: 2, background: stages.indexOf(lead.stage) >= i ? stageColor(lead.stage) : T.border }} />
+                  ))}
+                </div>
+                <div style={{ marginTop: 6, fontSize: 9, fontFamily: T.mono, color: T.textMuted }}>Stage {stages.indexOf(lead.stage) + 1} of {stages.length} · In pipeline {lead.days} days</div>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+// ─── SECTION: VALUATION ENGINE ────────────────────────────────────────────────
+const ValuationPanel = () => {
+  const [form, setForm] = useState({ sqft: "2200", beds: "3", baths: "2", zone: "downtown", condition: "good", year: "2002", garage: true, pool: false });
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const zones = { downtown: { base: 420, label: "Downtown Core" }, eastside: { base: 258, label: "East Side" }, suburbs: { base: 187, label: "North Suburbs" }, waterfront: { base: 565, label: "Waterfront" }, midtown: { base: 316, label: "Midtown" }, westend: { base: 135, label: "West End" } };
+  const conditions = { excellent: 1.18, good: 1.0, fair: 0.84, poor: 0.67 };
+
+  const calculate = async () => {
+    setLoading(true);
+    setResult(null);
+    await new Promise(r => setTimeout(r, 900));
+
+    const base = zones[form.zone].base;
+    const cond = conditions[form.condition];
+    const age = new Date().getFullYear() - parseInt(form.year);
+    const ageFactor = Math.max(0.7, 1 - age * 0.003);
+    const garageBonus = form.garage ? 12000 : 0;
+    const poolBonus = form.pool ? 18000 : 0;
+    const sqft = parseInt(form.sqft);
+
+    const estimate = Math.round((base * sqft * cond * ageFactor + garageBonus + poolBonus) / 1000) * 1000;
+    const low = Math.round(estimate * 0.93 / 1000) * 1000;
+    const high = Math.round(estimate * 1.08 / 1000) * 1000;
+    const rent = Math.round(estimate * 0.006 / 100) * 100;
+    const capRate = ((rent * 12 * 0.65) / estimate * 100).toFixed(1);
+
+    setResult({ estimate, low, high, rent, capRate, pricePerSqft: Math.round(estimate / sqft) });
+    setLoading(false);
+  };
+
+  const fmt = (n) => "$" + n.toLocaleString();
+
+  const Field = ({ label, children }) => (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <label style={{ fontSize: 9, fontFamily: T.mono, color: T.textMuted, textTransform: "uppercase", letterSpacing: "0.08em" }}>{label}</label>
+      {children}
+    </div>
+  );
+
+  const inputStyle = {
+    background: T.panel, border: `1px solid ${T.border}`, borderRadius: 6,
+    color: T.text, fontFamily: T.mono, fontSize: 12, padding: "7px 10px",
+    outline: "none", width: "100%", transition: "border-color 0.2s",
+  };
+
+  const selectStyle = { ...inputStyle, cursor: "pointer", appearance: "none" };
+
+  return (
+    <div style={{ padding: 20, overflowY: "auto", height: "100%", display: "flex", flexDirection: "column", gap: 20 }}>
+      <div>
+        <div style={{ fontFamily: T.serif, fontSize: 18, fontWeight: 700, color: T.text, marginBottom: 4 }}>Valuation Engine</div>
+        <div style={{ fontFamily: T.mono, fontSize: 10, color: T.textMuted }}>Instant property worth estimate · Comp-adjusted</div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        <Field label="Square Footage">
+          <input type="number" value={form.sqft} onChange={e => setForm({ ...form, sqft: e.target.value })} style={inputStyle}
+            onFocus={e => e.target.style.borderColor = T.amber + "60"} onBlur={e => e.target.style.borderColor = T.border} />
+        </Field>
+        <Field label="Year Built">
+          <input type="number" value={form.year} onChange={e => setForm({ ...form, year: e.target.value })} style={inputStyle}
+            onFocus={e => e.target.style.borderColor = T.amber + "60"} onBlur={e => e.target.style.borderColor = T.border} />
+        </Field>
+        <Field label="Bedrooms">
+          <select value={form.beds} onChange={e => setForm({ ...form, beds: e.target.value })} style={selectStyle}>
+            {[1, 2, 3, 4, 5, "6+"].map(b => <option key={b} value={b}>{b} Beds</option>)}
+          </select>
+        </Field>
+        <Field label="Bathrooms">
+          <select value={form.baths} onChange={e => setForm({ ...form, baths: e.target.value })} style={selectStyle}>
+            {[1, 1.5, 2, 2.5, 3, 4].map(b => <option key={b} value={b}>{b} Baths</option>)}
+          </select>
+        </Field>
+        <Field label="Zone / Location">
+          <select value={form.zone} onChange={e => setForm({ ...form, zone: e.target.value })} style={selectStyle}>
+            {Object.entries(zones).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+          </select>
+        </Field>
+        <Field label="Condition">
+          <select value={form.condition} onChange={e => setForm({ ...form, condition: e.target.value })} style={selectStyle}>
+            {Object.keys(conditions).map(c => <option key={c} value={c}>{c.charAt(0).toUpperCase() + c.slice(1)}</option>)}
+          </select>
+        </Field>
+      </div>
+
+      <div style={{ display: "flex", gap: 16 }}>
+        {[["garage", "Garage"], ["pool", "Pool"]].map(([key, label]) => (
+          <label key={key} style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+            <div onClick={() => setForm({ ...form, [key]: !form[key] })} style={{
+              width: 18, height: 18, borderRadius: 4, border: `1px solid ${form[key] ? T.amber : T.border}`,
+              background: form[key] ? T.amberGlow : "transparent", display: "flex", alignItems: "center", justifyContent: "center",
+              transition: "all 0.2s", cursor: "pointer", flexShrink: 0,
+            }}>
+              {form[key] && <span style={{ color: T.amber, fontSize: 11, fontWeight: 700 }}>✓</span>}
+            </div>
+            <span style={{ fontFamily: T.sans, fontSize: 12, color: T.textMuted }}>{label}</span>
+          </label>
+        ))}
+      </div>
+
+      <button onClick={calculate} disabled={loading} style={{
+        background: loading ? T.border : T.amber, color: loading ? T.textDim : "#000",
+        border: "none", borderRadius: 8, padding: "11px 0", fontFamily: T.sans,
+        fontSize: 13, fontWeight: 700, cursor: loading ? "not-allowed" : "pointer",
+        width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
+        transition: "all 0.2s", letterSpacing: "0.03em",
+      }}>
+        {loading ? <><Spinner size={14} /> Calculating…</> : "→ Run Valuation"}
+      </button>
+
+      {result && (
+        <div style={{ animation: "fadeUp 0.4s ease", display: "flex", flexDirection: "column", gap: 10 }}>
+          <div style={{ background: T.amberGlow, border: `1px solid ${T.amber}40`, borderRadius: 10, padding: 18, textAlign: "center" }}>
+            <div style={{ fontSize: 9, fontFamily: T.mono, color: T.amber, letterSpacing: "0.12em", marginBottom: 6, textTransform: "uppercase" }}>Estimated Market Value</div>
+            <div style={{ fontSize: 40, fontFamily: T.serif, fontWeight: 900, color: T.amber, letterSpacing: "-0.02em" }}>{fmt(result.estimate)}</div>
+            <div style={{ fontSize: 11, fontFamily: T.mono, color: T.textMuted, marginTop: 4 }}>Range: {fmt(result.low)} — {fmt(result.high)}</div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
+            <StatCard label="Price/sqft" value={`$${result.pricePerSqft}`} color={T.text} />
+            <StatCard label="Est. Rent/mo" value={fmt(result.rent)} color={T.green} />
+            <StatCard label="Cap Rate" value={`${result.capRate}%`} color={T.steel} />
+          </div>
+
+          <div style={{ background: T.panel, border: `1px solid ${T.border}`, borderRadius: 8, padding: 14 }}>
+            <div style={{ fontSize: 10, fontFamily: T.mono, color: T.textMuted, marginBottom: 8, textTransform: "uppercase" }}>Confidence Range</div>
+            <div style={{ position: "relative", height: 8, background: T.border, borderRadius: 4 }}>
+              <div style={{ position: "absolute", left: "8%", right: "7%", top: 0, height: "100%", background: `linear-gradient(90deg, ${T.steel}60, ${T.amber}, ${T.steel}60)`, borderRadius: 4 }} />
+              <div style={{ position: "absolute", left: "50%", transform: "translateX(-50%)", top: -2, width: 12, height: 12, background: T.amber, borderRadius: "50%", border: `2px solid ${T.bg}` }} />
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between", marginTop: 4 }}>
+              <span style={{ fontFamily: T.mono, fontSize: 9, color: T.textMuted }}>Conservative</span>
+              <span style={{ fontFamily: T.mono, fontSize: 9, color: T.textMuted }}>Optimistic</span>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ─── MAIN APP ─────────────────────────────────────────────────────────────────
+const TABS = [
+  { id: "aria", label: "ARIA AI", icon: "◈", desc: "Intelligence Oracle" },
+  { id: "market", label: "Market", icon: "◉", desc: "Pulse & Competition" },
+  { id: "pipeline", label: "Pipeline", icon: "⬡", desc: "Deal Flow" },
+  { id: "valuation", label: "Valuation", icon: "⟁", desc: "Price Engine" },
+];
+
+export default function EstateOS() {
+  const [tab, setTab] = useState("aria");
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  return (
+    <div style={{ background: T.bg, minHeight: "100vh", fontFamily: T.sans, color: T.text, display: "flex", flexDirection: "column" }}>
+      <FontLoader />
+      <GlobalStyles />
+
+      {/* Top bar */}
+      <header style={{
+        height: 52, borderBottom: `1px solid ${T.border}`, display: "flex",
+        alignItems: "center", justifyContent: "space-between", padding: "0 20px",
+        flexShrink: 0, position: "sticky", top: 0, zIndex: 100,
+        background: T.bg, backdropFilter: "blur(20px)",
+      }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{ width: 28, height: 28, background: T.amber, borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: T.serif, fontSize: 14, fontWeight: 900, color: "#000" }}>E</div>
+          <div>
+            <div style={{ fontFamily: T.serif, fontSize: 15, fontWeight: 700, color: T.text, lineHeight: 1 }}>EstateOS</div>
+            <div style={{ fontSize: 8, fontFamily: T.mono, color: T.textMuted, letterSpacing: "0.1em" }}>REAL ESTATE INTELLIGENCE</div>
+          </div>
+        </div>
+
+        {/* Desktop Nav */}
+        <nav style={{ display: "flex", gap: 2 }} role="navigation" aria-label="Main navigation">
+          {TABS.map(t => (
+            <button key={t.id} onClick={() => setTab(t.id)}
+              aria-current={tab === t.id ? "page" : undefined}
+              style={{
+                background: tab === t.id ? T.amberGlow : "transparent",
+                border: `1px solid ${tab === t.id ? T.amber + "40" : "transparent"}`,
+                color: tab === t.id ? T.amber : T.textMuted,
+                fontFamily: T.sans, fontSize: 12, fontWeight: 500,
+                padding: "5px 12px", borderRadius: 6, cursor: "pointer",
+                transition: "all 0.2s", display: "flex", alignItems: "center", gap: 5,
+              }}
+              onMouseEnter={e => { if (tab !== t.id) { e.currentTarget.style.color = T.text; e.currentTarget.style.background = T.surface; } }}
+              onMouseLeave={e => { if (tab !== t.id) { e.currentTarget.style.color = T.textMuted; e.currentTarget.style.background = "transparent"; } }}
+            >
+              <span aria-hidden="true">{t.icon}</span> {t.label}
+            </button>
+          ))}
+        </nav>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <Badge color={T.green}>● Live</Badge>
+          <div style={{ width: 28, height: 28, borderRadius: "50%", background: T.panel, border: `1px solid ${T.border}`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, cursor: "pointer", color: T.textMuted }}>
+            A
+          </div>
+        </div>
+      </header>
+
+      {/* Tab label bar */}
+      <div style={{ padding: "0 20px", borderBottom: `1px solid ${T.border}`, height: 36, display: "flex", alignItems: "center", gap: 6, background: T.surface, flexShrink: 0 }}>
+        {TABS.find(t => t.id === tab) && (
+          <>
+            <span style={{ fontSize: 10, fontFamily: T.mono, color: T.textDim }}>EstateOS</span>
+            <span style={{ fontSize: 10, fontFamily: T.mono, color: T.textDim }}>/</span>
+            <span style={{ fontSize: 10, fontFamily: T.mono, color: T.amber }}>{TABS.find(t => t.id === tab).label}</span>
+            <span style={{ marginLeft: "auto", fontSize: 9, fontFamily: T.mono, color: T.textDim }}>{TABS.find(t => t.id === tab).desc}</span>
+          </>
+        )}
+      </div>
+
+      {/* Main content */}
+      <main style={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" }} role="main">
+        <div key={tab} style={{ flex: 1, overflow: "hidden", animation: "fadeUp 0.25s ease" }}>
+          {tab === "aria" && <ARIAPanel />}
+          {tab === "market" && <MarketPulsePanel />}
+          {tab === "pipeline" && <DealPipelinePanel />}
+          {tab === "valuation" && <ValuationPanel />}
+        </div>
+      </main>
+
+      {/* Footer */}
+      <footer style={{ height: 30, borderTop: `1px solid ${T.border}`, display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 20px", flexShrink: 0, background: T.surface }}>
+        <span style={{ fontSize: 9, fontFamily: T.mono, color: T.textDim }}>EstateOS v1.0 · Powered by ARIA Intelligence</span>
+        <span style={{ fontSize: 9, fontFamily: T.mono, color: T.textDim }}>◈ {new Date().getFullYear()}</span>
+      </footer>
+    </div>
+  );
+}
